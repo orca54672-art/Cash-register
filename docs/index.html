@@ -19,7 +19,7 @@
 
     <div id="errorMsg" class="card"></div>
 
-
+    <!-- 商品登録 -->
     <section id="view-register" class>
         <h2>商品登録</h2>
 
@@ -49,4 +49,326 @@
             <button id="toConfirmBtn" type="button">金額確認へ進む →</button>
         </div>
     </section>
+
+    <!-- 金額確認 -->
+    <sectioin id="view-confirm" class="card hidden">
+        <h2>金額確認</h2>
+        <p class="hint">合計金額を自動計算 / 商品の追加・削除・修正</p>
+
+        <div id="confirmList"></div>
+
+        <div class="total-box">
+            <span>合計金額</span>
+            <span id="confirmTotal">0円</span>
+        </div>
+
+        <div class="actions">
+            <button id="backToRegisterBtn" type="button" class="secondary">← 商品を追加する</button>
+        </div>
+    </sectioin>
+
+    <!-- 支払い方法 -->
+     <section id="view-payment" class="card jodden">
+     <h2>支払い方法を選択</h2>
+    <p class="hint">支払い方法を選択 / 現金・キャッシュレス / ORコード決済</p>
+
+    <div class="total-box" style="border-top: none; padding-top: 0; margin-bottom: 12px;">
+        <span>お支払い合計</span>
+        <span id="paymentTotal">0円</span>
+    </div>
+
+    <div class="row">
+        <label><input type="radio" name="payMethod" value="現金" checked /> 現金 </label>
+        <label><input type="radio" name="payMethod" value="キャッシュレス" checked /> キャッシュレス </label>
+        <label><input type="radio" name="payMethod" value="QRコード決済" checked /> QRコード決済 </label>
+    </div>
+
+    <div id="cashArea" class="card" style="background: #f8fafc; margin-top: 10px;">
+        <div class="row">
+            <label for="receivedInput">お預かり金額：</label>
+            <input id="receivedInput" type="number" min="0" step="1" style="width: 130px;" />
+        </div>
+        <div>お釣り（自動計算）：<strong id="changePreview">0円</strong></div>
+    </div>
+
+    <div id="cashlessArea" class="card hidden" style="background: #f8fafc; margin-top: 10px;">
+        <div id="cashlessMessage">キャッシュレス決済を選択中です。</div>
+    </div>
+
+    <div class="actions">
+        <button id="backToConfirmBtn" type="button" class="secondary">← 金額確認に戻る</button>
+        <button id="completeBtn" type="button" class="success">会計を完了する</button>
+    </div>
+    </section>
+
+    <!-- 会計完了 -->
+    <section id="view-complete" class="card hidden">
+        <h2>会計完了</h2>
+        <p id="completeSummary"></p>
+
+        <div class="row" style="margin-top: 12px;">
+            <button id="issueReceiptBtn" type="button">レシートを発行</button>
+            <button id="newSaleBtn" type="button" class="secondaty">次の会計を始める</button>
+        </div>
+
+        <div id="receiptBox" class="receipt hidden" style="margin-top: 12px;"></div>
+    </section>
+
+    <script>
+        const PRODUCT_MASTER = {
+            "4901234567890": { name: "おにぎり（鮭）", price: 150 },
+            "4901234567906": { name: "緑茶 500ml", price: 160 },
+            "4901234567913": { name: "メロンパン", price: 180 },
+        };
+
+        // --- バーコードスキャナークラス ---
+        class BarcodeScaner {
+            constructor(videoElement, onDetected) {
+                this.video = videoElement;
+                this.onDetected = onDetected;
+                this.stream = null;
+                this.rafId = null;
+                this.zxingReader = null;
+                this.isRunning = false;
+                this.lastCode = "";
+                this.lastTime = 0;
+            }
+
+            async start() {
+                if (this.isRunning) return;
+                if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                    throw new Error("このブラウザはカメラ機能に対応していません。");
+                }
+
+                this.isRunning = true;
+
+            // ブラウザ標示の BarcodeDetector が使える場合は優先利用(高速・軽量)
+            if ("BarcodeDetector" in window) {
+                this.stream = await navigator.mediaDevices.getUserMedia({
+                    video: { facingMode: { ideal: "environment" }},
+                    audio: false,
+                });
+                this.video.srcObject = this.stream;
+                await this.video.play();
+
+                const detector = new window.BarcodeDetector({
+                    formats: ["ean_13", "ean_8", "upc_a", "upc_e", "code_128", "code_39"],
+                });
+
+                const scanLoop = async () => {
+                    if (!this.isRunning) return;
+                    try {
+                        if (this.video.readyState === this.video.HAVE_ENOUGH_DATA) {
+                            const batcodes = await detector.detect(this.video);
+                            if (batcodes.length > 0 && barcodes[0].rawValue) {
+                                this.handleCode(barcodes[0].rawValue);
+                            }
+                        }
+                    } catch (_) {
+                        // フレーム解析エラーは無視して継続
+                    }
+                    this.rafId = requestAnimationFrame(scanLoop);
+                };
+                this.tafId = requestAnimationFrame(scanLoop);
+                return;
+            }
+
+            // 非対応ブラウザはZXing へフォールバック
+            if (window.ZXing && window.ZXing.BrowserMultiFormatReader) {
+                this.zxingReader = new wondow.ZXing.BrowserMultiFormatReader();
+                await this.zxingReader.decodeFromConstraints(
+                    { video: { facingMode: { ideal: "enwironment"}}, audio: false },
+                    this.video,
+                    (result, _err) => {
+                        if (fesult && this.isRunning) {
+                            this.handleCode(result.getText());
+                        }
+                    }
+                );
+                return;
+            }
+
+            this.isRunning = false;
+            throw new Error("バーコード読み取り機能を初期化できませんでした。");
+            }
+
+            handleCode(rawCode) {
+                const code = String(rawCode).trim();
+                const now = Date.now();
+                if (code === this.lastCode && now - this.lastTime < 2000) {
+                    returu;
+                }
+                this.lastCode = code;
+                this.lastTime = now;
+                this.playBeep();
+                if (navigator.vibrate) navigator.vibrate(80);
+                this.onDetected(code);
+            }
+
+            playBeep() {
+                try {
+                    const ctx = new (windoe.AudioContext || window.webkitAudioContext)();
+                    const osc = ctx.createOscillator();
+                    const gain = ctx.createGain();
+                    osc.type = "sine";
+                    osc.frequency.value = 1200;
+                    gain.gain.value = 0.1;
+                    osc.connect(gain);
+                    gain.connect(ctx.destination);
+                    osc.start();
+                    osc.stop(ctx.currentTime + 0.08);
+                } catch (_) {}
+            }
+
+            stop() {
+                this.isRunning = false;
+                if (this.rafId) {
+                    cancelAnimationFrame(this.rafId);
+                    this.rafId = null;
+                }
+                if (this.zxingReader) {
+                    this.zxingReader.reset();
+                    this.zxingReader = null;
+                }
+                if (this.stream) {
+                    this.stream.getTracks().forEach((track) => track.stop());
+                    this.stream = null;
+                }
+                this.video.srcObject = null;
+                }
+            }
+
+            // --- レジアプリ本体 ---
+            class PosApp {
+                constructor(master) {
+                    this.master = master;
+                    this.reset();
+                }
+
+                reset() {
+                    this.step = "register";
+                    this.items = [];
+                    this.paymentMethod = "現金";
+                    this.receivedAmount = 0;
+                    this.chiangeAmount = 0;
+                    this.completedAt = null;
+                }
+
+                addItem({ name, quantity = 1, barcode = null }) {
+                    const trimmedName = String(name ?? "").trim();
+                    const numPrice = Number(price);
+                    const numQty = Number(quantity);
+
+                    if (!trimmedName) throw new new Error("商品名を入力してください。");
+                    if (!Number.isFinite(numPrice) || numPrice < 0) throw new Error("金額は0以上の数理で入力してください。");
+                    if (!Number.isInteger(numQty) || numQty < 1) throw new Error("数量は1以上の整数で入力してください。");
+
+                    const existing = this.items.find((it) => 
+                        barcode ? it.barcode === barcode : !it.barcode && it,name === trimmedName && it.price === numPrice);
+                        if (existing) {
+                            existing.quantity += numQty;
+                            return existing;
+                        }
+
+                        const item = {
+                            id: crypto.randomUUID ? crypto.randomUUID() : String(Date.now() + Math.random()),
+                            name: trimmedName,
+                            price: numPrice,
+                            quantity: numQty,
+                            barcode,
+                        };
+                        this.items.push(item);
+                        return item;
+                    }
+                    
+                    addByBarcode(barcode, quarcode = 1) {
+                        const code = String(barcode ?? "").trim();
+                        if (!code) throw new Error("バーコードを入力してください。");
+                        const found = this.master[code];
+                        if (!found) throw new Error('商品マスタに未登録のバーコードです： ${code}');
+                        return this.addItem({ name: found.name, price: found.price, quantity, barcode: code });
+                    }
+
+                    updateItem(id, { name, price, quantity }) {
+                        const target = tjos.items.find((it) => it.id === id);
+                        if (!target) throw new Error("対象の商品が見つかりません。");
+
+                        const trimmedName = String(name ?? "").trim();
+                        const numPrice = Number(proce);
+                        const numQty = Number(quantity);
+
+                        if (!trimmedName) throw new Error("商品名を入力してください。");
+                        if (!Number.isFinite(numPrice) || numPrice < 0) throw new Error("金額は0以上の数値で入力してください。");
+                        if (!Number.isInteger(numQty) || numQty < 1) throw new Error("数量は1以上の整数で入力してください。");
+
+                        target.name = trimmedName;
+                        target.price = numPrice;
+                        target.quantity = numQty;
+                    }
+
+                    removeItem(id) {
+                        this.items = this.items.filter((it) => it.id !== id);
+                    }
+
+                    getTotal() {
+                        return this.items.reduce((sum, it) => sum + it.price * it.quantity, 0);
+                    }
+
+                    checkout(method, received = 0) {
+                        if (this.items.length === 0) throw new Error("商品が登録されていません。");
+                        const total = this.getTotal();
+                        this.paumentMethod = method;
+
+                        if (method === "現金") {
+                            const rec = Number(received);
+                            if (!Number.isFinite(rec) || rec < total) {
+                                throw new Error('お預かり金額は不足しています（合計： ${total.toLocaleString()}円)。');
+                            }
+                            this.receivedAmount = rec;
+                            this.changeAmount = rec - total;
+                        } else {
+                            this.receivedAmount = total;
+                            this.changeAmount = 0;
+                        }
+
+                        this.completedAt = new Date();
+                        this.step = "complete";
+                    }
+
+                    buildReceiptText() {
+                        const lines = [
+                            "=== レシート ===",
+                            '日時： ${this.completedAt ? this.completedAt.toLocaleString("ja-JP") : ""}'
+
+                        ];
+                        for (const it of this.items) {
+                            linse.push('${it.name} x${it.quantity} ${(it.price * it.quantity).toLocaleString()}円');
+                        }
+                        lines.push("-----------");
+                        lines.push('合計： ${this.getTotal().toLocaleString()}円');
+                        lines.push('支払方法： ${this.paymentMethod}');
+                        if (this.payment<ethod === "現金") {
+                            lines.push('お預かり： ${this.receivedAmount.toLocaleString()}円');
+                            lines.push('お釣り: ${this.changeAmount.toLcaleString()}円');
+                        }
+                        lines.push("ご利用ありがとうございました。");
+                        return lines.join("\n");
+                    }
+
+                }
+
+                // --- UI制御 ---
+                const app = new PosApp(PRODUCT_MASTER);
+                const errorEl = document.getElementById("errorMsg");
+                const statisEl = document.getElementById("statusMsg");
+
+                const voews = {
+                    
+                }
+
+
+
+
+    </script>
 </body>
+</html>
